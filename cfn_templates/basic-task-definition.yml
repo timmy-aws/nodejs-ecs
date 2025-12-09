@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: ECS backend environment for Node.js + Redis app (Fargate + ElastiCache + ALB)
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+    Description: Set environment (dev or prod)
+
+Resources:
+  AppTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "myapp2-${Environment}-task"
+      Cpu: "512"
+      Memory: "1024"
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      ExecutionRoleArn: !GetAtt ECSExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: api
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/demo-redis-dev:latest"
+          Essential: true
+          DependsOn:
+            - ContainerName: redis
+              Condition: HEALTHY
+          PortMappings:
+            - ContainerPort: 3000
+          # Environment:
+          #   - Name: NODE_ENV
+          #     Value: !Ref Environment
+          #   - Name: REDIS_HOST
+          #     Value: !GetAtt MyRedisCluster.RedisEndpoint.Address
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Sub "/ecs/myapp-${Environment}"
+              awslogs-region: !Ref "AWS::Region"
+              awslogs-stream-prefix: api
+        - Name: redis
+          Image: redis:7
+          Essential: true
+          HealthCheck:
+            Command: ["CMD", "redis-cli", "ping"]
+            Interval: 5
+            Timeout: 3
+            Retries: 5
+            StartPeriod: 5
+          PortMappings:
+            - ContainerPort: 6379
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Sub "/ecs/myapp-${Environment}"
+              awslogs-region: !Ref "AWS::Region"
+              awslogs-stream-prefix: redis
+  ECSExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      RoleName: !Sub "myapp-${Environment}-ecs-execution-role"
+  TaskLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/myapp-${Environment}"
+      RetentionInDays: 7
